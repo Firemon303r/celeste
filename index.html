@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Material+Symbols+Rounded&display=swap">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; outline: none; }
   #boot {
     position: fixed; inset: 0; z-index: 2147483647; background: #000; color: #fff;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -34,6 +35,7 @@
 </style>
 </head>
 <body>
+<canvas id="game" width="1280" height="720" tabindex="0"></canvas>
 <div id="boot">
   <img class="art" src="assets/splash.webp" alt="Celeste art">
   <h1>Celeste</h1>
@@ -257,6 +259,7 @@
 
   try {
     if (!window.WebAssembly || !window.indexedDB) throw new Error('This browser is not supported. Use a newer Chrome, Edge or Firefox.');
+    if (location.protocol === 'file:') throw new Error('This page must run from a web server, not from a file link. Browsers block game audio on file:// pages. Double-click Start-Celeste.cmd in the project folder, or open this page on a web host (for example GitHub Pages).');
     setP(2);
     setStatus('Preparing...');
     var css = document.createElement('link');
@@ -293,20 +296,15 @@
     setP(95);
 
     setStatus('Starting game...');
-    await mod.loadfrontend();
-    try { await window.initPromise; } catch (e) { console.warn('[celeste] init', e); }
-    var canvas = null;
-    for (var i = 0; i < 40 && !canvas; i++) {
-      canvas = (mod.app && mod.app.canvas) || document.querySelector('canvas');
-      if (!canvas) await new Promise(function (r) { setTimeout(r, 50); });
-    }
-    if (!canvas) throw new Error('Game screen was not created');
+    setP(96);
+    var canvas = document.getElementById('game');
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     setP(100);
     await new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 20); }); });
     boot.classList.add('hidden');
     setTimeout(function () { boot.style.display = 'none'; }, 600);
     await mod.start(canvas);
-  } catch (e) {
+    try { canvas.focus(); } catch (e) {}
     console.error('[celeste]', e);
     boot.classList.remove('hidden');
     boot.style.display = 'flex';
