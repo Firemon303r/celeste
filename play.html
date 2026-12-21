@@ -52,7 +52,7 @@
 <pre id="gamelog"></pre>
 <script>
 (async function () {
-  var BASE = "https://cdn.jsdelivr.net/gh/Firemon303r/celeste@e865b5b/";
+  var BASE = "https://cdn.jsdelivr.net/gh/Firemon303r/celeste@8f98f82/";
   var PKGID = "88eb672d0467e99701c9cd3b205a541819570c02df8f677db73ba338d8d5dcc4";
   var DB_NAME = 'celeste_port_cache';
   var CHUNK = 14000000;
@@ -316,12 +316,16 @@
     try {
       await mod.init();
     } catch (e) {
-      // The .NET wasm runtime can fail at startup on the first try. Reload once and try again.
-      var retried = false;
-      try { retried = !!sessionStorage.getItem('celeste_retry'); } catch (e2) {}
-      if (!retried) {
-        try { sessionStorage.setItem('celeste_retry', '1'); } catch (e2) {}
-        location.reload();
+      // The .NET wasm runtime can fail at startup, or a file fetch from the CDN can fail.
+      // Reload and try again (up to 3 times for network errors, once for runtime errors).
+      var attempts = 0;
+      try { attempts = parseInt(sessionStorage.getItem('celeste_retry') || '0', 10) || 0; } catch (e2) {}
+      var transient = /Failed to fetch|NetworkError|Load failed|dynamically imported|importing|fetch/i.test(String(e && e.message ? e.message : e));
+      var maxTries = transient ? 3 : 1;
+      if (attempts < maxTries) {
+        try { sessionStorage.setItem('celeste_retry', String(attempts + 1)); } catch (e2) {}
+        setStatus('Retrying (' + (attempts + 1) + ')...');
+        setTimeout(function () { location.reload(); }, 1200);
         return;
       }
       throw e;
