@@ -172,16 +172,24 @@
         if (failed) return;
         var i = nextPart++;
         if (i >= count) return;
-        try {
-          var res = await realFetch(BASE + 'data/game' + String(i).padStart(2, '0'));
-          if (!res.ok) throw new Error('Download failed (HTTP ' + res.status + ') for game files part ' + i);
-          var blob = await res.blob();
-          var expected = Math.min(CHUNK, total - i * CHUNK);
-          if (blob.size !== expected) throw new Error('Unexpected size for game files part ' + i + ' (' + blob.size + ' bytes, expected ' + expected + ')');
-          parts[i] = blob;
-          got += blob.size;
-          setP(5 + 57 * Math.min(1, got / total));
-        } catch (e) { failed = e; return; }
+        var expected = Math.min(CHUNK, total - i * CHUNK);
+        var lastErr = null;
+        for (var attempt = 0; attempt < 8; attempt++) {
+          if (failed) return;
+          if (attempt) await new Promise(function (r) { setTimeout(r, 700 * attempt); });
+          try {
+            var res = await realFetch(BASE + 'data/game' + String(i).padStart(2, '0'));
+            if (!res.ok) throw new Error('HTTP ' + res.status + ' for game files part ' + i);
+            var blob = await res.blob();
+            if (blob.size !== expected) throw new Error('Unexpected size for game files part ' + i + ' (' + blob.size + ' bytes, expected ' + expected + ')');
+            parts[i] = blob;
+            got += blob.size;
+            setP(5 + 57 * Math.min(1, got / total));
+            lastErr = null;
+            break;
+          } catch (e) { lastErr = e; }
+        }
+        if (lastErr) { failed = new Error(lastErr.message + ' (after 8 tries)'); return; }
       }
     }
     var workers = [];
