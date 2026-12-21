@@ -4518,7 +4518,7 @@ async function init() {
     onConfigLoaded: (config) => {
       config.disableIntegrityCheck = true;
     }
-  }).withDiagnosticTracing(false).withApplicationArgumentsFromQuery().create());
+  }).withDiagnosticTracing(false).withApplicationArgumentsFromQuery().withRuntimeOptions(["--no-jiterpreter-traces-enabled", "--no-jiterpreter-interp-entry-enabled", "--no-jiterpreter-jit-call-enabled"]).create());
   if (!dotnet.instance.Module.FS.analyzePath("/libsdl").path) {
     dotnet.instance.Module.FS.mkdir("/libsdl", 493);
     dotnet.instance.Module.FS.mount(

@@ -327,7 +327,7 @@
     boot.style.display = 'flex';
     statusEl.classList.add('error');
     statusEl.textContent = 'Error: ' + (e && e.message ? e.message : e);
-    var text = logLines.slice(-14).join('\n').trim();
+    var text = logLines.slice(-40).join('\n').trim();
     var logEl = document.getElementById('log');
     if (text) { logEl.textContent = text; logEl.style.display = 'block'; }
   }
