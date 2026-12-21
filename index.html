@@ -305,6 +305,7 @@
     setTimeout(function () { boot.style.display = 'none'; }, 600);
     await mod.start(canvas);
     try { canvas.focus(); } catch (e) {}
+  } catch (e) {
     console.error('[celeste]', e);
     boot.classList.remove('hidden');
     boot.style.display = 'flex';
