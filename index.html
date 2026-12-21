@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Celeste</title>
+<link rel="icon" href="assets/app.ico">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Material+Symbols+Rounded&display=swap">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #boot {
+    position: fixed; inset: 0; z-index: 2147483647; background: #000; color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 16px; box-sizing: border-box;
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; transition: opacity .5s;
+  }
+  #boot.hidden { opacity: 0; pointer-events: none; }
+  #boot .art {
+    display: block; width: min(600px, 86vw); max-height: 46vh; aspect-ratio: 16 / 9;
+    object-fit: cover; border-radius: 12px; box-shadow: 0 0 42px rgba(130, 170, 255, .22);
+  }
+  #boot h1 { margin: 22px 0 0; font-size: clamp(28px, 5vw, 46px); font-weight: 800; letter-spacing: 1px; }
+  #boot .credit { margin-top: 8px; font-size: clamp(13px, 2.2vw, 18px); letter-spacing: .2px; }
+  #bar { width: 220px; max-width: 55vw; height: 6px; margin-top: 24px; background: rgba(255,255,255,.22); border-radius: 3px; overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: #fff; transition: width .15s linear; }
+  #status { margin-top: 12px; min-height: 1.2em; font-size: 12px; color: rgba(255,255,255,.72); }
+  #status.error { color: #ff8a8a; }
+  #log {
+    display: none; margin: 10px 0 0; padding: 8px 10px; max-width: min(640px, 88vw); max-height: 28vh; overflow: auto;
+    text-align: left; font: 10px/1.4 ui-monospace, Consolas, monospace; color: rgba(255,255,255,.66);
+    white-space: pre-wrap; word-break: break-word; background: rgba(255,255,255,.06); border-radius: 6px; box-sizing: border-box;
+  }
+  #source { position: absolute; bottom: 12px; left: 0; right: 0; padding: 0 12px; font-size: 10px; line-height: 1.5; color: rgba(255,255,255,.35); }
+</style>
+</head>
+<body>
+<div id="boot">
+  <img class="art" src="assets/splash.webp" alt="Celeste art">
+  <h1>Celeste</h1>
+  <div class="credit">Unofficial port by ProxyKit</div>
+  <div id="bar"><i></i></div>
+  <div id="status">Preparing...</div>
+  <pre id="log"></pre>
+  <div id="source">Game files are packed from your own Celeste files, downloaded once (<span id="sizeText">about 1.2 GB</span>) and saved in this browser. Based on the celeste-wasm web port by Mercury Workshop.</div>
+</div>
+<script>
+(async function () {
+  var BASE = "./";
+  var PKGID = "88eb672d0467e99701c9cd3b205a541819570c02df8f677db73ba338d8d5dcc4";
+  var DB_NAME = 'celeste_port_cache';
+  var CHUNK = 14000000;
+  var boot = document.getElementById('boot');
+  var statusEl = document.getElementById('status');
+  var barFill = document.querySelector('#bar i');
+  var progress = 0;
+  var logLines = [];
+  var pkgBlob = null;
+  var index = null;
+
+  // Keep the last console lines so an error can be shown on the loading screen.
+  ['log', 'warn', 'error'].forEach(function (k) {
+    var orig = console[k].bind(console);
+    console[k] = function () {
+      try {
+        var t = Array.prototype.slice.call(arguments).map(function (a) {
+          return typeof a === 'string' ? a : (a && a.stack ? a.stack : String(a));
+        }).join(' ');
+        logLines.push(t);
+        if (logLines.length > 80) logLines.shift();
+      } catch (e) {}
+      orig.apply(console, arguments);
+    };
+  });
+
+  function setP(p) {
+    progress = Math.max(progress, Math.min(100, p));
+    barFill.style.width = progress.toFixed(1) + '%';
+  }
+  function setStatus(t) { statusEl.textContent = t; }
+
+  // Cache of the downloaded game data pack (IndexedDB, stored as a Blob).
+  function openCache() {
+    return new Promise(function (resolve, reject) {
+      var r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('packages'); };
+      r.onsuccess = function () { resolve(r.result); };
+      r.onerror = function () { reject(r.error); };
+      r.onblocked = function () { reject(new Error('Cache blocked')); };
+    });
+  }
+  function cacheGet() {
+    return openCache().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var q = db.transaction('packages', 'readonly').objectStore('packages').get(PKGID);
+          q.onsuccess = function () { db.close(); resolve(q.result || null); };
+          q.onerror = function () { db.close(); resolve(null); };
+        } catch (e) { try { db.close(); } catch (e2) {} resolve(null); }
+      });
+    }).catch(function () { return null; });
+  }
+  function cachePut(blob) {
+    return openCache().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction('packages', 'readwrite');
+          tx.objectStore('packages').put(blob, PKGID);
+          tx.oncomplete = function () { db.close(); resolve(); };
+          tx.onerror = function () { db.close(); resolve(); };
+          tx.onabort = function () { db.close(); resolve(); };
+        } catch (e) { try { db.close(); } catch (e2) {} resolve(); }
+      });
+    }).catch(function () {});
+  }
+
+  var realFetch = window.fetch.bind(window);
+
+  // The .NET runtime is 101 MB, too big for one jsDelivr file. It is stored in parts.
+  function bigWasmStream(rawUrl) {
+    var dir = rawUrl.slice(0, rawUrl.lastIndexOf('/') + 1);
+    var name = rawUrl.slice(rawUrl.lastIndexOf('/') + 1);
+    return realFetch(dir + name + '.count').then(function (r) {
+      if (!r.ok) throw new Error('Failed to fetch runtime part list (HTTP ' + r.status + ')');
+      return r.text();
+    }).then(function (t) {
+      var count = parseInt(t.trim(), 10);
+      if (!(count > 0)) throw new Error('Invalid runtime part count');
+      var idx = 0, reader = null;
+      function next() {
+        if (idx >= count) return Promise.resolve(false);
+        var res = realFetch(dir + name + String(idx).padStart(2, '0'));
+        idx++;
+        return res.then(function (r) {
+          if (!r.ok || !r.body) throw new Error('Failed to fetch runtime part ' + (idx - 1) + ' (HTTP ' + r.status + ')');
+          reader = r.body.getReader();
+          return true;
+        });
+      }
+      var stream = new ReadableStream({
+        pull: async function (controller) {
+          for (;;) {
+            if (!reader) {
+              if (!(await next())) { controller.close(); return; }
+            }
+            var r = await reader.read();
+            if (r.done) { reader = null; continue; }
+            controller.enqueue(r.value);
+            return;
+          }
+        }
+      });
+      return new Response(stream, { headers: { 'Content-Type': 'application/wasm' } });
+    });
+  }
+
+  window.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    var opts = init ? Object.assign({}, init) : {};
+    // jsDelivr sends "Access-Control-Allow-Origin: *", so no cookies (credentials) may be sent.
+    opts.credentials = 'omit';
+    if (url.endsWith('/_framework/dotnet.native.wasm')) return bigWasmStream(url);
+    return realFetch(input, opts);
+  };
+
+  async function downloadData() {
+    var total = index.total;
+    var count = Math.ceil(total / CHUNK);
+    var parts = new Array(count);
+    var got = 0, nextPart = 0, failed = null;
+    async function worker() {
+      for (;;) {
+        if (failed) return;
+        var i = nextPart++;
+        if (i >= count) return;
+        try {
+          var res = await realFetch(BASE + 'data/game' + String(i).padStart(2, '0'));
+          if (!res.ok) throw new Error('Download failed (HTTP ' + res.status + ') for game files part ' + i);
+          var blob = await res.blob();
+          var expected = Math.min(CHUNK, total - i * CHUNK);
+          if (blob.size !== expected) throw new Error('Unexpected size for game files part ' + i + ' (' + blob.size + ' bytes, expected ' + expected + ')');
+          parts[i] = blob;
+          got += blob.size;
+          setP(5 + 57 * Math.min(1, got / total));
+        } catch (e) { failed = e; return; }
+      }
+    }
+    var workers = [];
+    for (var w = 0; w < 4; w++) workers.push(worker());
+    await Promise.all(workers);
+    if (failed) throw failed;
+    return new Blob(parts);
+  }
+
+  // Our own file loader: the pack is a plain list of files, back to back.
+  // index.files = [[path, start, end], ...]
+  async function writeFilesToFS(FS, blob) {
+    var files = index.files;
+    var total = index.total;
+    var reader = blob.stream().getReader();
+    var queue = [];
+    async function readInto(out) {
+      var off = 0;
+      while (off < out.length) {
+        if (!queue.length) {
+          var r = await reader.read();
+          if (r.done) throw new Error('Game data ended early');
+          if (r.value && r.value.length) queue.push(r.value);
+          continue;
+        }
+        var c = queue[0];
+        var n = Math.min(c.length, out.length - off);
+        out.set(c.subarray(0, n), off);
+        off += n;
+        if (n === c.length) queue.shift(); else queue[0] = c.subarray(n);
+      }
+    }
+    function ensureDir(dir) {
+      if (!dir || dir === '/' || dirs[dir]) return;
+      ensureDir(dir.slice(0, dir.lastIndexOf('/')) || '/');
+      try { FS.mkdir(dir); } catch (e) {}
+      dirs[dir] = 1;
+    }
+    var dirs = {};
+    var doneBytes = 0;
+    for (var i = 0; i < files.length; i++) {
+      var name = files[i][0], start = files[i][1], end = files[i][2];
+      if (start !== doneBytes) throw new Error('Game data index is not in order at ' + name);
+      var data = new Uint8Array(end - start);
+      await readInto(data);
+      var slash = name.lastIndexOf('/');
+      var dir = name.slice(0, slash) || '/';
+      var base = name.slice(slash + 1);
+      ensureDir(dir);
+      FS.createDataFile(dir, base, data, true, true);
+      doneBytes = end;
+      setP(70 + 24 * doneBytes / total);
+    }
+    try { reader.releaseLock(); } catch (e) {}
+  }
+
+  async function loadIndex() {
+    var res = await realFetch(BASE + 'data/index.json');
+    if (!res.ok) throw new Error('Failed to fetch game data index (HTTP ' + res.status + ')');
+    index = await res.json();
+    var mb = Math.round(index.total / 1048576);
+    var st = document.getElementById('sizeText');
+    if (st) st.textContent = mb + ' MB';
+  }
+
+  try {
+    if (!window.WebAssembly || !window.indexedDB) throw new Error('This browser is not supported. Use a newer Chrome, Edge or Firefox.');
+    setP(2);
+    setStatus('Preparing...');
+    var css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = BASE + 'styles.css';
+    document.head.appendChild(css);
+    await loadIndex();
+    setP(3);
+
+    pkgBlob = await cacheGet();
+    if (pkgBlob) {
+      setStatus('Loading saved game files...');
+      setP(62);
+    } else {
+      setStatus('Downloading game files (' + Math.round(index.total / 1048576) + ' MB, one time)...');
+      pkgBlob = await downloadData();
+      setStatus('Saving game files...');
+      await cachePut(pkgBlob);
+    }
+    setP(64);
+
+    setStatus('Starting game runtime...');
+    var mod = await import(BASE + 'bundle.js');
+    await mod.init();
+    setP(70);
+
+    // The frontend calls the global loadData(Module, done) when /Content is missing.
+    window.loadData = function (Module, done) {
+      writeFilesToFS(Module.FS, pkgBlob).then(function () { if (done) done(); }, function (e) { console.error('[celeste] loadData', e); });
+    };
+
+    setStatus('Loading game files...');
+    await writeFilesToFS(mod.getModule().FS, pkgBlob);
+    setP(95);
+
+    setStatus('Starting game...');
+    await mod.loadfrontend();
+    try { await window.initPromise; } catch (e) { console.warn('[celeste] init', e); }
+    var canvas = null;
+    for (var i = 0; i < 40 && !canvas; i++) {
+      canvas = (mod.app && mod.app.canvas) || document.querySelector('canvas');
+      if (!canvas) await new Promise(function (r) { setTimeout(r, 50); });
+    }
+    if (!canvas) throw new Error('Game screen was not created');
+    setP(100);
+    await new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 20); }); });
+    boot.classList.add('hidden');
+    setTimeout(function () { boot.style.display = 'none'; }, 600);
+    await mod.start(canvas);
+  } catch (e) {
+    console.error('[celeste]', e);
+    boot.classList.remove('hidden');
+    boot.style.display = 'flex';
+    statusEl.classList.add('error');
+    statusEl.textContent = 'Error: ' + (e && e.message ? e.message : e);
+    var text = logLines.slice(-14).join('\n').trim();
+    var logEl = document.getElementById('log');
+    if (text) { logEl.textContent = text; logEl.style.display = 'block'; }
+  }
+})();
+</script>
+</body>
+</html>
