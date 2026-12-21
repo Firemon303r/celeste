@@ -52,7 +52,7 @@
 <pre id="gamelog"></pre>
 <script>
 (async function () {
-  var BASE = "https://cdn.jsdelivr.net/gh/Firemon303r/celeste@1245738/";
+  var BASE = "https://cdn.jsdelivr.net/gh/Firemon303r/celeste@e865b5b/";
   var PKGID = "88eb672d0467e99701c9cd3b205a541819570c02df8f677db73ba338d8d5dcc4";
   var DB_NAME = 'celeste_port_cache';
   var CHUNK = 14000000;
@@ -313,7 +313,20 @@
 
     setStatus('Starting game runtime...');
     var mod = await import(BASE + 'bundle.js');
-    await mod.init();
+    try {
+      await mod.init();
+    } catch (e) {
+      // The .NET wasm runtime can fail at startup on the first try. Reload once and try again.
+      var retried = false;
+      try { retried = !!sessionStorage.getItem('celeste_retry'); } catch (e2) {}
+      if (!retried) {
+        try { sessionStorage.setItem('celeste_retry', '1'); } catch (e2) {}
+        location.reload();
+        return;
+      }
+      throw e;
+    }
+    try { sessionStorage.removeItem('celeste_retry'); } catch (e2) {}
     setP(70);
 
     // The frontend calls the global loadData(Module, done) when /Content is missing.
