@@ -31,7 +31,6 @@
     text-align: left; font: 10px/1.4 ui-monospace, Consolas, monospace; color: rgba(255,255,255,.66);
     white-space: pre-wrap; word-break: break-word; background: rgba(255,255,255,.06); border-radius: 6px; box-sizing: border-box;
   }
-  #source { position: absolute; bottom: 12px; left: 0; right: 0; padding: 0 12px; font-size: 10px; line-height: 1.5; color: rgba(255,255,255,.35); }
 </style>
 </head>
 <body>
@@ -43,7 +42,6 @@
   <div id="bar"><i></i></div>
   <div id="status">Preparing...</div>
   <pre id="log"></pre>
-  <div id="source">Game files are packed from your own Celeste files, downloaded once (<span id="sizeText">about 1.2 GB</span>) and saved in this browser. Based on the celeste-wasm web port by Mercury Workshop.</div>
 </div>
 <script>
 (async function () {
@@ -164,6 +162,25 @@
     return realFetch(input, opts);
   };
 
+  // Chromium and WebKit refuse blob: URLs for AudioWorklet modules on file:// pages.
+  // data: URLs work on every origin, so convert the audio worklet blob to a data URL.
+  if (location.protocol === 'file:' && window.AudioWorklet && AudioWorklet.prototype.addModule) {
+    var realAddModule = AudioWorklet.prototype.addModule;
+    AudioWorklet.prototype.addModule = function (url, opts) {
+      if (typeof url === 'string' && url.indexOf('blob:') === 0) {
+        var self = this;
+        return realFetch(url).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+          var bytes = new Uint8Array(buf), bin = '';
+          for (var i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+          }
+          return realAddModule.call(self, 'data:text/javascript;base64,' + btoa(bin), opts);
+        });
+      }
+      return realAddModule.call(this, url, opts);
+    };
+  }
+
   async function downloadData() {
     var total = index.total;
     var count = Math.ceil(total / CHUNK);
@@ -259,7 +276,6 @@
 
   try {
     if (!window.WebAssembly || !window.indexedDB) throw new Error('This browser is not supported. Use a newer Chrome, Edge or Firefox.');
-    if (location.protocol === 'file:') throw new Error('This page must run from a web server, not from a file link. Browsers block game audio on file:// pages. Double-click Start-Celeste.cmd in the project folder, or open this page on a web host (for example GitHub Pages).');
     setP(2);
     setStatus('Preparing...');
     var css = document.createElement('link');
